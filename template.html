@@ -683,8 +683,12 @@ function janela7Fechada(){
  const jF=J.filter(x=>String(x.ate).slice(0,10)<=FECHADO);
  return jF.length?jF[jF.length-1]:J[J.length-1];
 }
-const mesCorrente=()=>{const MS2=D.kmes||[];
- return MS2.filter(m=>m.fat_op_meta!=null).slice(-1)[0]||MS2[MS2.length-1]||{}};
+// O mes corrente e o mes de HOJE, SEMPRE — nunca "o ultimo mes com meta cadastrada".
+// Ate 17/11/2026 isso selecionava pela meta: como core.plano_mes nao tinha linha de novembro,
+// a Visao geral inteira renderizava OUTUBRO com o rotulo de mes corrente. Dado real existia na
+// vw_kpi_mes o tempo todo; so as colunas *_meta vinham nulas. quebraMeta() ja trata meta ausente.
+const mesCorrente=()=>{const MS2=D.kmes||[]; const alvo=String(HOJE).slice(0,7);
+ return MS2.find(m=>String(m.mes).slice(0,7)===alvo)||MS2[MS2.length-1]||{}};
 // quebra da meta do mes — usada na Visao geral
 function quebraMeta(mes){
  if(mes.fat_meta==null&&mes.fat_op_meta==null) return '<div class="emp">Sem meta cadastrada em <code>core.plano_mes</code> para este mês.</div>';
@@ -704,11 +708,52 @@ function quebraMeta(mes){
 // ciclo de assinatura: linhas exibiveis (a transicao M->M+1 so fecha quando M+1 acaba)
 function cicloLinhas(){
  const C=(D.assinCiclo||[]).map(r=>({...r,mes:String(r.mes).slice(0,10)}));
- const mesAtual=MAX.slice(0,7)+'-01';
+ const mesAtual=HOJE.slice(0,7)+'-01';
  return C.filter(r=>r.mes<mesAtual).map(r=>{
   const prox=new Date(r.mes+'T12:00:00'); prox.setMonth(prox.getMonth()+1);
   const proxK=prox.toISOString().slice(0,7);
-  return {...r,emCurso:proxK===MAX.slice(0,7)}});
+  return {...r,emCurso:proxK===HOJE.slice(0,7)}});
+}
+
+/* ========== CREATORS — o programa de influencia se paga? (01/11/2026) ========== */
+// Pedido do Gabriel em 01/11: "o cac desses caras precisa estar no dash tambem".
+// Le creator.vw_cac_mes. NAO obedece o seletor de periodo: o programa fecha por
+// competencia (mes do envio do kit), e misturar com janela movel produz CAC sem sentido.
+//
+// DUAS COLUNAS DE ROAS, de proposito. Em out/26, 83% da receita de cupom de creator veio
+// de gente que o placar credita a meta_ads — clicou no anuncio pago e aplicou o cupom no
+// fim. Essa venda a midia paga ja pagou. O ROAS cheio conta tudo; o incremental conta so o
+// que chegou SEM passar por anuncio. A verdade esta entre os dois, mais perto do incremental.
+function blocoCreators(){
+ const R=(D.crcac||[]).slice().sort((a,b)=>String(b.mes).localeCompare(String(a.mes)));
+ if(!R.length) return '';
+ const lin=R.map(x=>{
+   const mk=String(x.mes||'').slice(0,7), mm=+mk.slice(5,7);
+   const nome=(mm>=1&&mm<=12)?MS[mm-1]+'/'+mk.slice(2,4):(mk||'—');
+   const alerta=+x.envios_sem_cmv>0
+     ? `<span class="pl i" title="${IN(x.envios_sem_cmv)} envio(s) sem CMV resolvido — o custo deste mês está incompleto">custo parcial</span>` : '';
+   return `<tr><td class="l">${nome} ${alerta}</td><td>${IN(x.kits)}</td><td>${IN(x.clientes_novos)}</td>
+    <td>${R0(+x.receita)}</td><td>${R0(+x.custo_total)}</td><td><b>${R$(x.cac==null?null:+x.cac)}</b></td>
+    <td>${RT(x.roas==null?null:+x.roas)}</td><td>${RT(x.roas_incremental==null?null:+x.roas_incremental)}</td>
+    <td>${IN(x.creators_que_venderam)} / ${IN(x.creators_que_receberam_kit)}</td></tr>`;
+ }).join('');
+ const u=R[0], parcial=R.reduce((s,x)=>s+(+x.envios_sem_cmv||0),0);
+ return `<div class="sc"><div class="sch"><div><h2>Creators — o programa de influência se paga?</h2>
+  <p>Fecha por <b>competência</b> (mês do envio do kit), não pelo seletor de período.
+  Custo = CMV real do kit + frete <b>cotado</b> na etiqueta do Bling + comissão <b>devida</b> pela régua de nível
+  (bronze só a partir de R$&nbsp;350 de venda no mês). Nada foi pago ainda:
+  <code>creator.comissao_mes</code> está vazia.</p></div></div>
+  <div class="tw"><table><thead><tr><th class="l">Competência</th><th>Kits</th><th>Novos</th>
+   <th>Receita</th><th>Custo</th><th>CAC</th><th>ROAS</th><th>ROAS incr.</th><th>Venderam</th></tr></thead>
+   <tbody>${lin}</tbody></table></div>
+  <div class="al w"><b>O custo entra no mês do envio e a receita no mês do pedido.</b> É visão de
+   caixa, não de coorte: um kit enviado em setembro vende em outubro, então o mês do envio parece
+   pior do que foi. <b>ROAS incr.</b> tira o que chegou clicando em anúncio pago — venda que a
+   mídia já pagou.${parcial>0?` <b>Atenção:</b> ${IN(parcial)} envio(s) sem CMV resolvido
+   (formato de itens novo em <code>creator.envio</code>) — o custo está subestimado onde aparece
+   "custo parcial".`:''}
+   ${u&&u.cac!=null?` Último mês fechado: CAC ${R$(+u.cac)} contra o CAC do negócio na tabela acima.`:''}</div>
+ </div>`;
 }
 
 /* ==================== AQUISIÇÃO — a conta + de onde vêm os novos ==================== */
@@ -810,6 +855,7 @@ function pgAquisicao(){
   Balde e tipo de cliente não se aplicam — a definição é fixa.</p></div></div>
   ${novos}</div>
  ${tesePagoNP}
+ ${blocoCreators()}
  <div class="sc"><div class="sch"><div><h2>Semana a semana</h2>
   <p>A ação lê a janela de 4 semanas, nunca a semana isolada.</p></div></div>
   <div class="tw"><table><thead><tr><th class="l">Semana</th><th>Conta</th><th>Meta</th><th>%</th>
@@ -885,8 +931,9 @@ function pgVisao(){
  <div class="sc"><div class="gr" style="grid-template-columns:1fr">
   <div class="cd"><div class="k">Faturamento total — ${noMes?mesNome:tituloJ}</div>
    <div class="v" style="font-size:34px">${R0(W.fat)}</div>
-   <div class="c">${noMes?`<span class="f">meta ${R0(mes.fat_meta)}</span> · ritmo ${PC(mes.pct_fat)} · `:''}
-    <span class="f">${IN(T.pedidos)} pedidos · investido ${R0(W.investido)}${noMes?` (orçamento ${R0(mes.custo_meta_plano)})`:' · custo fecha em '+DT(FECHADO)}</span></div></div>
+   <div class="c">${noMes&&mes.fat_meta!=null?`<span class="f">meta ${R0(mes.fat_meta)}</span> · ritmo ${PC(mes.pct_fat)} · `:''}
+    <span class="f">${IN(T.pedidos)} pedidos · investido ${R0(W.investido)}${noMes&&mes.custo_meta_plano!=null?` (orçamento ${R0(mes.custo_meta_plano)})`:noMes?'':' · custo fecha em '+DT(FECHADO)}</span></div>
+   ${noMes&&mes.fat_meta==null?`<div class="c"><span class="f">Sem meta cadastrada em <code>core.plano_mes</code> para ${mesNome.toLowerCase()} — o faturamento é real, o ritmo e o orçamento não têm contra o que comparar.</span></div>`:''}</div>
  </div></div>
  <div class="sc"><div class="sch"><div><h2>Quebras do faturamento</h2>
   <p>As cinco linhas somam 100% do total — mesmas linhas de <code>core.plano_mes</code>.</p></div></div>

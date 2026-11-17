@@ -332,4 +332,11 @@ from core.vw_payback_coorte order by mes, canal`,
   // TEMPO ENTRE ETAPAS da jornada (mediana/quartis) — já existia, o painel não lia.
   tempo: `select ord, etapa, pessoas, nao_deram_o_passo, p25_dias, mediana_dias, p75_dias
   from core.vw_tempo_entre_etapas order by ord`,
+  // CAC do programa de creators (Comunidade + CellsClinic). Custo = CMV real + frete
+  // estimado + comissão DEVIDA. NÃO usa creator.envio.valor, que é preço de tabela da NF
+  // de bonificação e infla o custo ~10x. Cliente novo = mesma regra da tela de Aquisição.
+  crcac: `select competencia mes, kits, pedidos, clientes_novos, receita, receita_sem_meta,
+  cmv_kits, frete_kits, comissao_devida, custo_total, cac, roas, roas_incremental,
+  envios_sem_cmv, creators_que_venderam, creators_que_receberam_kit
+  from creator.vw_cac_mes order by competencia`,
 };
