@@ -1,0 +1,54 @@
+name: deploy
+
+# Deploy sem ninguem precisar de conta no EasePanel. O webhook de deploy do servico fica em
+# Secrets > EASYPANEL_DEPLOY_HOOK, e esta chamada so acontece depois do gate passar e SO em main
+# — ou seja, so no que já passou por PR aprovado. O pior que este segredo faz e rebuildar o main
+# que ja esta mergeado; o DATABASE_URL nunca entra no GitHub, continua so dentro do EasePanel.
+#
+# PR vindo de FORK nao recebe secret nenhum (regra do GitHub), entao o dev de fora nao alcanca
+# este valor nem abrindo workflow proprio.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: instalar dependencias
+        run: npm ci --omit=dev || npm install --omit=dev
+
+      # O MESMO gate do PR, de novo, antes de tocar em producao. Em 30/07/2026 o painel foi ao ar
+      # com SyntaxError e serviu pagina em branco: o deploy nunca dispara sem este passo verde.
+      - name: gate
+        run: node smoke.js --offline
+
+      - name: disparar rebuild no EasePanel
+        if: success()
+        env:
+          HOOK: ${{ secrets.EASYPANEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "FALHA: secret EASYPANEL_DEPLOY_HOOK nao configurado."
+            echo "Pegar a URL em EasePanel > servico do dash > Deployments > Webhook e salvar em"
+            echo "Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          CODE=$(curl -s -o /tmp/out.txt -w '%{http_code}' -X POST "$HOOK")
+          echo "HTTP $CODE"; cat /tmp/out.txt || true
+          case "$CODE" in
+            2*) echo "ok  rebuild solicitado" ;;
+            *) echo "FALHA: EasePanel respondeu $CODE"; exit 1 ;;
+          esac
